@@ -225,7 +225,7 @@ input:not([type="checkbox"]), select {
 .range-btn {
     padding: 6px 14px;
     font-size: 12px;
-    border-radius: 20px;
+    border-radius: 10px;
     border: 1px solid #333;
     background: transparent;
     color: var(--subtext);
@@ -362,19 +362,20 @@ input:not([type="checkbox"]), select {
             
             <!-- 時間範圍切換按鈕與自訂日期區塊 -->
             <div class="range-selector" style="display: flex; gap: 8px; margin-bottom: 15px; flex-wrap: wrap; align-items: center; justify-content: flex-end;">
-                <button class="range-btn active" onclick="setHistoryRange(7, this)" style="padding: 6px 14px; font-size: 12px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent); color: white; cursor: pointer;">7天</button>
-                <button class="range-btn" onclick="setHistoryRange(15, this)" style="padding: 6px 14px; font-size: 12px; border-radius: 10px; border: 1px solid #333; background: transparent; color: var(--subtext); cursor: pointer;">15天</button>
-                <button class="range-btn" onclick="setHistoryRange(31, this)" style="padding: 6px 14px; font-size: 12px; border-radius: 10px; border: 1px solid #333; background: transparent; color: var(--subtext); cursor: pointer;">31天</button>
-                <button class="range-btn" onclick="setHistoryRange('custom', this)" style="padding: 6px 14px; font-size: 12px; border-radius: 10px; border: 1px solid #333; background: transparent; color: var(--subtext); cursor: pointer;">自訂</button>
+                <button class="range-btn" data-range="7" aria-pressed="false" onclick="setHistoryRange(7)">7天</button>
+                <button class="range-btn" data-range="15" aria-pressed="false" onclick="setHistoryRange(15)">15天</button>
+                <button class="range-btn active" data-range="30" aria-pressed="true" onclick="setHistoryRange(30)">30天</button>
+                <button class="range-btn" data-range="custom" aria-pressed="false" onclick="setHistoryRange('custom')">自訂</button>
     </div>
-                <!-- 自訂日期區塊 (預設隱藏) -->
-                <div id="customDateGroup" style="display: none; gap: 6px; align-items: center; margin-top: 6px; width: 100%;">
-                    <input type="date" id="historyStartDate" onchange="renderHistoryChart()" style="padding: 2px 4px !important; border-radius: 8px; background: #2c2c2e; color: #fff; border: 1px solid #38383a; font-size: 12px;">
+                <!-- 日期欄常駐；直接輸入即可切換自訂區間 -->
+                <div id="customDateGroup" style="display: flex; gap: 6px; align-items: center; margin-top: 6px; width: 100%;">
+                    <input type="date" id="historyStartDate" aria-label="開始日期" onchange="onHistoryDatesChanged()" style="padding: 2px 4px !important; border-radius: 8px; background: #2c2c2e; color: #fff; border: 1px solid #38383a; font-size: 12px;">
                     <span style="color: var(--subtext); font-size: 12px;">至</span>
-                    <input type="date" id="historyEndDate" onchange="renderHistoryChart()" style="padding: 2px 4px !important; border-radius: 8px; background: #2c2c2e; color: #fff; border: 1px solid #38383a; font-size: 12px;">
+                    <input type="date" id="historyEndDate" aria-label="結束日期" onchange="onHistoryDatesChanged()" style="padding: 2px 4px !important; border-radius: 8px; background: #2c2c2e; color: #fff; border: 1px solid #38383a; font-size: 12px;">
                 </div>
             </div>
 
+            <div id="historyRangeNotice" style="font-size:.75rem;color:var(--subtext);margin-bottom:8px;" aria-live="polite" hidden></div>
             <div id="historyStatus" style="font-size:.75rem;color:var(--subtext);margin-bottom:8px;" aria-live="polite"></div>
             <!-- 響應式圖表容器 -->
         <div class="chart-container">
@@ -392,7 +393,8 @@ let rawHistoryData = readLocalArray('percento_dark_history'); // 先顯示上次
 let historyFetchPromise=null, historyFetchedAt=0;
 let chartLibraryReady=false;
 let chartLibraryPromise=null;
-let currentRange = 7;    // 預設顯示天數 (7, 15, 31 或 'custom')
+const DEFAULT_HISTORY_RANGE=30;
+let currentRange = DEFAULT_HISTORY_RANGE; // 預設最近30天，自訂空白時亦使用此範圍。
 let selectedHistoryCats = null; // 紀錄歷史頁面當前勾選開啟的分類 (null 代表預設全選)
 
 // 🟢 長按相關變數與前次狀態備份
@@ -454,27 +456,56 @@ function onCategoryLongPress(catName) {
     renderHistoryChart();
 }
 
-// 2. 切換時間範圍按鈕邏輯
-function setHistoryRange(range, btn) {
-    currentRange = range;
-    
-    // 更新按鈕 active 樣式
-    document.querySelectorAll('.range-btn').forEach(b => {
-        b.style.background = 'transparent';
-        b.style.color = 'var(--subtext)';
-        b.style.border = '1px solid #333';
+// 2. 預設30天；日期欄位一直顯示。顯示切換只在本機處理。
+function updateHistoryRangeButtons() {
+    document.querySelectorAll('.range-btn').forEach(btn=>{
+        const active=btn.dataset.range===String(currentRange);
+        btn.classList.toggle('active',active);
+        btn.setAttribute('aria-pressed',String(active));
     });
-    btn.style.background = 'var(--accent)';
-    btn.style.color = 'white';
-    btn.style.border = '1px solid var(--accent)';
-
-    // 切換自訂日期輸入框顯示狀態
-    const customGroup = document.getElementById('customDateGroup');
-    if (customGroup) {
-        customGroup.style.display = (range === 'custom') ? 'flex' : 'none';
+}
+function setHistoryRange(range) {
+    currentRange=range;
+    if(range!=='custom'){
+        document.getElementById('historyStartDate').value='';
+        document.getElementById('historyEndDate').value='';
     }
-
+    updateHistoryRangeButtons();
     renderHistoryChart();
+}
+function onHistoryDatesChanged(){
+    const start=document.getElementById('historyStartDate').value;
+    const end=document.getElementById('historyEndDate').value;
+    currentRange=start||end?'custom':DEFAULT_HISTORY_RANGE;
+    updateHistoryRangeButtons();
+    renderHistoryChart();
+}
+// 日期統一為 YYYY-MM-DD；支援試算表曾用未補零的日期字串。
+function normalizedHistoryDate(value){
+    const m=String(value||'').trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if(!m)return '';
+    const date=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+    const time=new Date(date+'T00:00:00Z');
+    return Number.isFinite(time.getTime())&&time.toISOString().slice(0,10)===date?date:'';
+}
+function selectHistoryDateRange(data,range,start='',end=''){
+    // 不修改完整的雲端歷史資料或快取。
+    const sorted=data.map(item=>({...item,date:normalizedHistoryDate(item.date)}))
+        .filter(item=>item.date)
+        .sort((a,b)=>a.date.localeCompare(b.date));
+    if(range==='custom'&&(start||end)){
+        if(start&&end&&start>end)return {rows:[],notice:'開始日期不可晚於結束日期'};
+        const rows=sorted.filter(item=>(!start||item.date>=start)&&(!end||item.date<=end));
+        return {rows,notice:rows.length?'':'此日期區間沒有歷史紀錄'};
+    }
+    if(!sorted.length)return {rows:[],notice:'尚無歷史紀錄'};
+    // 共包含最近 N 個日曆日（含最新有紀錄的那一天），缺日不拿更早資料補足。
+    const days=typeof range==='number'?range:DEFAULT_HISTORY_RANGE;
+    const latest=sorted[sorted.length-1].date;
+    const cutoff=new Date(latest+'T00:00:00Z');
+    cutoff.setUTCDate(cutoff.getUTCDate()-(days-1));
+    const startDate=cutoff.toISOString().slice(0,10);
+    return {rows:sorted.filter(item=>item.date>=startDate&&item.date<=latest),notice:''};
 }
 
 // 🟢 切換專注模式開關
@@ -651,18 +682,15 @@ function renderHistoryChart() {
         btnContainer.innerHTML = focusBtnHtml + catBtnsHtml;
     }
 
-    // --- C. 日期過濾與排序邏輯 ---
-    let filteredData = [...rawHistoryData];
-    filteredData.sort((a, b) => new Date(a.date) - new Date(b.date));
-
-    if (currentRange === 'custom') {
-        const startVal = document.getElementById('historyStartDate')?.value;
-        const endVal = document.getElementById('historyEndDate')?.value;
-
-        if (startVal) filteredData = filteredData.filter(item => item.date >= startVal);
-        if (endVal) filteredData = filteredData.filter(item => item.date <= endVal);
-    } else if (typeof currentRange === 'number') {
-        filteredData = filteredData.slice(-currentRange);
+    // --- C. 日期篩選：預設30天，指定日期時按完整歷史資料篩選 ---
+    const startVal=document.getElementById('historyStartDate')?.value||'';
+    const endVal=document.getElementById('historyEndDate')?.value||'';
+    const selected=selectHistoryDateRange(rawHistoryData,currentRange,startVal,endVal);
+    const filteredData=selected.rows;
+    const notice=document.getElementById('historyRangeNotice');
+    if(notice){
+        notice.textContent=selected.notice;
+        notice.hidden=!selected.notice;
     }
 
     if(!chartLibraryReady) return; // 歷史分類按鈕可以先操作。
