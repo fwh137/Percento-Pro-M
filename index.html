@@ -445,7 +445,7 @@ function onCategoryLongPress(catName) {
     }
 
     localStorage.setItem('percento_selected_cats', JSON.stringify(selectedHistoryCats));
-    if (typeof saveAndRefresh === 'function') saveAndRefresh();
+    // 純顯示設定：只保留本機選擇，不寫入雲端資產。
     renderHistoryChart();
 }
 
@@ -495,7 +495,7 @@ function toggleFocusMode() {
     }
 
     localStorage.setItem('percento_selected_cats', JSON.stringify(selectedHistoryCats));
-    if (typeof saveAndRefresh === 'function') saveAndRefresh();
+    // 純顯示設定：只保留本機選擇，不寫入雲端資產。
     renderHistoryChart();
 }
 
@@ -524,7 +524,7 @@ function toggleHistoryCategory(catName) {
     }
 
     localStorage.setItem('percento_selected_cats', JSON.stringify(selectedHistoryCats));
-    if (typeof saveAndRefresh === 'function') saveAndRefresh();
+    // 純顯示設定：只保留本機選擇，不寫入雲端資產。
     renderHistoryChart();
 }
 
@@ -814,11 +814,13 @@ function taipeiDate(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tai
 function currentTaipeiMonth(){const d=taipeiDate();return d.year+'-'+d.month;}
 function nextFundMonth(month){const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);return d.toISOString().slice(0,7);}
 let cloudReady=false, cloudBusy=false, autoProcessing=false, quoteBusy=false, cloudRevision=null;
+let lastCloudAssetSnapshot=null; // 最近一次確認成功的雲端資產內容
 function escapeFundText(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function acceptCloud(data){
     if(!data||data.ok!==true||!Array.isArray(data.assets)||typeof data.revision!=='string')throw new Error(data?.error||'請先部署新版 Google Apps Script');
     assets=data.assets;cloudRevision=data.revision;cloudReady=true;
-    localStorage.setItem('percento_dark_data',JSON.stringify(assets));
+    lastCloudAssetSnapshot=JSON.stringify(assets);
+    localStorage.setItem('percento_dark_data',lastCloudAssetSnapshot);
 }
 async function syncFundCloud() {
     if(cloudBusy||autoProcessing)return;
@@ -830,7 +832,7 @@ async function syncFundCloud() {
         status.innerText='✅ 雲端同步完成';
     }catch(e){cloudReady=false;status.innerText='⚠️ 同步失敗，未進行扣款：'+e.message;}
     finally{cloudBusy=false;}
-    await refresh();
+    await refresh(true); // 只有明確同步後才檢查到期自動入帳。
 }
 function configureAllianzFund(index) {
     if(!cloudReady||cloudBusy||autoProcessing){alert('請先同步雲端資產');return;}
@@ -948,7 +950,6 @@ async function updatePrices(targetCurrency) {
     
 
 async function handleNewItem() {
-    if(!cloudReady||cloudBusy||autoProcessing){alert("請先同步雲端資料");return;}
     const code = document.getElementById('code').value.trim();
     const cat = document.getElementById('categorySelect').value;
     
@@ -963,8 +964,8 @@ async function handleNewItem() {
     }
     // 不顯示任何提示文字，直接清空並刷新
     document.getElementById('code').value = '';
-    saveAndRefresh();
-    renderHistoryChart(); // 🟢 補上這行：即時更新歷史資產曲線圖
+    refresh(false); // 隱藏分類只是本機顯示設定。
+    renderHistoryChart();
     return; 
 }
 
@@ -976,6 +977,7 @@ if (code === "開啟") {
         document.getElementById('code').value = '';
         return; 
     }
+    if(!cloudReady||cloudBusy||autoProcessing){alert("請先同步雲端資料");return;}
     const qty = Number(document.getElementById('qty').value);
     const selectedType = document.getElementById('itemType').value;
     const fund = selectedType === 'fund' || isAllianzFund(code);
@@ -1075,7 +1077,7 @@ function executeToggleHide(targetHidden = !isHidden) {
             `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>` : 
             `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
     }
-    refresh();
+    refresh(false);
     renderHistoryChart(); // 🟢 補上這行：切換金額遮罩時同步更新趨勢圖提示字
 }
 
@@ -1093,14 +1095,14 @@ function toggleSortMode() {
         btn.style.borderColor = "rgba(255, 255, 255, 0.2)";
     }
     
-    refresh();
+    refresh(false);
 }
     function moveCat(idx, dir) {
         const target = idx + dir;
         if (target < 0 || target >= categories.length) return;
         [categories[idx], categories[target]] = [categories[target], categories[idx]];
         localStorage.setItem('percento_cat_order', JSON.stringify(categories));
-        initCategorySelect(); refresh();
+        initCategorySelect(); refresh(false);
     }
 
 async function saveAndRefresh() {
@@ -1112,8 +1114,12 @@ async function saveAndRefresh() {
         await refresh(false);
         return false;
     }
+    // 資產內容沒有變動（例如輸入相同金額、報價未變），不發送 POST。
+    if(JSON.stringify(assets)===lastCloudAssetSnapshot){
+        await refresh(false);
+        return true;
+    }
     cloudBusy=true;
-    localStorage.setItem('percento_hidden_cats',JSON.stringify(hiddenCategories));
     status.innerText='☁️ 雲端備份中...';
     let success=false;
     try{
@@ -1138,7 +1144,8 @@ async function saveAndRefresh() {
     return success;
 }
 
-async function refresh(runAuto = true) {
+// 預設只更新畫面；自動扣款需由同步或實際儲存流程明確啟動。
+async function refresh(runAuto = false) {
         const container = document.getElementById('categoryList');
         currentTotal = 0;
 let assetOnlyTotal = 0;
@@ -1692,8 +1699,8 @@ function pressKey(num) {
                 if (currentInputPwd === UNHIDE_PASSWORD) {
                     hiddenCategories = hiddenCategories.filter(c => c !== pendingCat);
                     localStorage.setItem('percento_hidden_cats', JSON.stringify(hiddenCategories));
-                    saveAndRefresh();
-                    renderHistoryChart(); // 🟢 補上這行：解鎖分類後即時刷新曲線圖
+                    refresh(false); // 解鎖分類不修改資產。
+                    renderHistoryChart();
                     closePwdModal();
                 } else {
                     authFailed();
@@ -1775,4 +1782,7 @@ function updateDots() {
 
 </body>
 </html>
+
+
+
 
