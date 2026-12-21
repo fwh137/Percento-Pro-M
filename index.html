@@ -752,7 +752,7 @@ function renderHistoryChart() {
                         onpointerleave="clearPressTimer()"
                         onclick="handleCatClick('${cat}')"
                         style="touch-action: manipulation;">
-                        ${isActive ? '✓ ' : ''}${cat}
+                        ${isActive?'✓ ':''}${escapeFundText(privateNumericText(cat))}
                     </button>`;
         }).join('');
 
@@ -835,20 +835,19 @@ function renderHistoryChart() {
                 tooltip: {
                     enabled: true,
                     callbacks: {
-                        label: (ctx) => isHidden ? ' $****' : ` $${Math.round(ctx.parsed.y).toLocaleString()}`
+                        title: (items) => privacyMasked()?PRIVATE_MASK:(items[0]?.label||''),
+                        label: (ctx) => privacyMasked()?PRIVATE_MASK:` $${Math.round(ctx.parsed.y).toLocaleString()}`
                     }
                 }
             },
             scales: {
                 x: { 
                     grid: { color: 'rgba(255, 255, 255, 0.05)' }, 
-                    ticks: { color: '#8e8e93', font: { size: 10 } } 
+                    ticks: { color: '#8e8e93', font: { size: 10 }, callback: function(value){return privacyMasked()?PRIVATE_MASK:this.getLabelForValue(value);} } 
                 },
                 y: { 
                     grid: { color: 'rgba(255, 255, 255, 0.05)' }, 
-                    ticks: { color: '#8e8e93', font: { size: 10 } //暫時關閉 ,
-                        //stepSize: 5000  🟢 每 5000 為一個刻度單位
-                    } 
+                    ticks: { color: '#8e8e93', font: { size: 10 }, callback: value=>privateValue(Number(value).toLocaleString('zh-TW')) } 
                 }
             }
         }
@@ -902,6 +901,20 @@ let assets = readLocalArray('percento_dark_data');
 let hasLocalAssets=Array.isArray(readLocal('percento_dark_data'));
 let isHidden = true;
 let isVerified = false;
+const PRIVATE_MASK='****';
+function privacyMasked(){return isHidden||!isVerified;}
+function privateValue(value){return privacyMasked()?PRIVATE_MASK:String(value??'');}
+function privateNumericText(value){
+    const text=String(value??'');
+    return privacyMasked()?text.replace(/[0-9０-９]+(?:[.,/:\-][0-9０-９]+)*/g,PRIVATE_MASK):text;
+}
+function requirePrivacyUnlock(){
+    if(!privacyMasked())return true;
+    pwdMode='unlockEye';
+    showPwdModal();
+    return false;
+}
+
 
 
     const COLORS = ['#0a84ff','#64d2ff','#ff9f0a','#30d158','#bf5af2','#5e5ce6','#ac8e68','#fff176','#ff453a','#5856d6','#64d2ff','#ff453a'];
@@ -937,7 +950,7 @@ let isVerified = false;
 
             const { ctx, chartArea: { top, bottom, left, right, width, height } } = chart;
             ctx.save();
-const text = isHidden ? '$***,***' : '$' + Math.round(currentTotal).toLocaleString(); 
+const text = privacyMasked() ? PRIVATE_MASK : '$' + Math.round(currentTotal).toLocaleString(); 
         ctx.font = `bold 18px sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillStyle = currentTotal < 0 ? '#ff453a' : '#ffffff';
@@ -1049,13 +1062,13 @@ async function syncFundCloud(ratePromise=null) {
         status.innerText='✅ 雲端同步完成';
     }catch(e){
         cloudReady=false;
-        status.innerText=(hasLocalAssets?'⚠️ 顯示上次資料，同步失敗：':'⚠️ 未取得雲端資料：')+e.message;
+        status.innerText=(hasLocalAssets?'⚠️ 顯示上次資料，同步失敗：':'⚠️ 未取得雲端資料：')+privateNumericText(e.message);
     }finally{cloudBusy=false;endLoading();}
     if(success)await refresh(true);
     else await refresh(false);
 }
 function configureAllianzFund(index) {
-    if(!canEditCloud())return;
+    if(!requirePrivacyUnlock()||!canEditCloud())return;
     const a=assets[index];
     if(!a||!isFundItem(a))return;
     if(a.fundState?.enabled){
@@ -1081,7 +1094,7 @@ function configureAllianzFund(index) {
     saveAndRefresh().then(ok=>{if(ok)syncFundCloud();});
 }
 function confirmActualFundDate(index){
-    if(!canEditCloud())return;
+    if(!requirePrivacyUnlock()||!canEditCloud())return;
     const a=assets[index], f=a?.fundState;
     if(!f?.enabled||!f.pending)return;
     const date=prompt('請依實際扣款/申購交易確認單填入申購淨值日期 YYYY-MM-DD；不可使用猜測日期。',f.pending.date);
@@ -1095,16 +1108,16 @@ function confirmActualFundDate(index){
 function fundStatusHtml(item,index) {
     const f=item.fundState||{};
     let details='';
-    if(f.navDate)details+='<div style="font-size:.75rem;color:var(--subtext)">淨值日：'+escapeFundText(f.navDate)+'</div>';
+    if(f.navDate)details+='<div style="font-size:.75rem;color:var(--subtext)">淨值日：'+escapeFundText(privateValue(f.navDate))+'</div>';
     else details+='<div style="font-size:.75rem;color:var(--subtext)">淨值日期未確認</div>';
     if(f.last){
-        details+='<div style="font-size:.78rem;color:var(--success)">最近估算入帳：'+escapeFundText(f.last.date)+' · '+(isHidden?'****':'+'+Number(f.last.units).toLocaleString('zh-TW',{maximumFractionDigits:6})+' 單位')+'</div>';
-        if(!isHidden) details+='<div style="font-size:.72rem;color:var(--subtext)">申購淨值 '+Number(f.last.nav).toFixed(2)+' · 扣款 NT$ '+Number(f.last.debit).toLocaleString()+'</div>';
+        details+='<div style="font-size:.78rem;color:var(--success)">最近估算入帳：'+escapeFundText(privateValue(f.last.date))+' · '+(privacyMasked()?PRIVATE_MASK:'+'+Number(f.last.units).toLocaleString('zh-TW',{maximumFractionDigits:6}))+' 單位'+'</div>';
+        details+='<div style="font-size:.72rem;color:var(--subtext)">申購淨值 '+privateValue(Number(f.last.nav).toFixed(2))+' · 扣款 NT$ '+privateValue(Number(f.last.debit).toLocaleString())+'</div>';
     }
-    if(item.repayDay && !isHidden)details+='<div style="font-size:.75rem;color:var(--subtext)">每月 '+Number(item.repayDay)+' 日 · NT$ '+Number(item.repayAmount||0).toLocaleString()+'</div>';
+    if(item.repayDay)details+='<div style="font-size:.75rem;color:var(--subtext)">每月 '+privateValue(Number(item.repayDay))+' 日 · NT$ '+privateValue(Number(item.repayAmount||0).toLocaleString())+'</div>';
     if(f.enabled){
-        if(f.pending) details+='<div style="font-size:.78rem;color:#ffcc00">⏳ '+escapeFundText(f.pending.date)+' '+escapeFundText(f.pending.reason)+'</div><button class="price-tag" style="border:0;cursor:pointer" onclick="confirmActualFundDate('+index+')">確認實際申購日</button>';
-        else details+='<div style="font-size:.78rem;color:var(--subtext)">下一期：'+escapeFundText(f.nextMonth||'')+'</div>';
+        if(f.pending) details+='<div style="font-size:.78rem;color:#ffcc00">⏳ '+escapeFundText(privateValue(f.pending.date))+' '+escapeFundText(privateNumericText(f.pending.reason))+'</div><button class="price-tag" style="border:0;cursor:pointer" onclick="confirmActualFundDate('+index+')">確認實際申購日</button>';
+        else details+='<div style="font-size:.78rem;color:var(--subtext)">下一期：'+escapeFundText(f.nextMonth?privateValue(f.nextMonth):'')+'</div>';
     }
     return '<div style="margin-top:5px">'+details+
     '<button class="price-tag" style="border:0;cursor:pointer;margin-top:5px" onclick="configureAllianzFund('+index+')">'+(f.enabled?'停用自動入帳':'啟用基金自動入帳')+'</button> '+
@@ -1206,17 +1219,17 @@ if (code === "開啟") {
     let currency = fund ? "TWD" : ((cat === "美元活存" || cat === "美股") ? "USD" : "TWD");
 
     if (type === "auto") {
-        document.getElementById('status').innerText = `🔍 正在同步 ${originalSymbol} 報價...`;
+        document.getElementById('status').innerText = `🔍 正在同步 ${privateValue(originalSymbol)} 報價...`;
         quoteBusy=true;
         let fetchedPrice=null;
         try{fetchedPrice=await getPrice(originalSymbol);}
         finally{quoteBusy=false;}
         if (fetchedPrice) { 
             price = fetchedPrice; 
-            document.getElementById('status').innerText = `✅ 已成功加入 ${originalSymbol}`;
+            document.getElementById('status').innerText = `✅ 已成功加入 ${privateValue(originalSymbol)}`;
         } else { 
             price = Number(prompt(`抓不到價格，請手動輸入目前價格：`, 0)) || 0; 
-            document.getElementById('status').innerText = `⚠️ 手動輸入 ${originalSymbol} 價格`;
+            document.getElementById('status').innerText = `⚠️ 手動輸入 ${privateValue(originalSymbol)} 價格`;
         }
     }
     
@@ -1272,16 +1285,14 @@ if (code === "開啟") {
 
 // --- 眼睛圖示切換邏輯 ---
 function toggleHide() {
-    if (!isVerified && isHidden) {
-        pwdMode = "unlockEye"; 
-        showPwdModal(); // 改為呼叫鍵盤
-    } else {
-        executeToggleHide();
-    }
+    if(privacyMasked()){requirePrivacyUnlock();return;}
+    executeToggleHide(true);
 }
 
 function executeToggleHide(targetHidden = !isHidden) {
-    isHidden = targetHidden;
+    if(!targetHidden&&!isVerified){requirePrivacyUnlock();return;}
+    isHidden=!!targetHidden;
+    if(isHidden)isVerified=false; // 再次隱藏後重新上鎖。
     const btn = document.getElementById('hideBtn');
     if (btn) {
         btn.innerHTML = isHidden ? 
@@ -1347,7 +1358,7 @@ async function saveAndRefresh() {
     }catch(e){
         cloudReady=false;
         try{assets=JSON.parse(localStorage.getItem('percento_dark_data')||'[]');}catch(_){}
-        status.innerText='⚠️ 儲存結果未確認，請重新同步：'+e.message;
+        status.innerText='⚠️ 儲存結果未確認，請重新同步：'+privateNumericText(e.message);
         alert('無法確認雲端儲存結果，請先同步，不要重複手動扣款。');
     }finally{cloudBusy=false;endLoading();}
     await refresh(success);
@@ -1369,7 +1380,7 @@ let assetOnlyTotal = 0;
         
         const display = document.getElementById('todayDisplay');
         if (display) {
-            display.innerText = `更新時間 ${now.getMonth() + 1}/${curDay} ${timeString}`;
+            display.innerText=privacyMasked()?'更新時間 '+PRIVATE_MASK:`更新時間 ${now.getMonth()+1}/${curDay} ${timeString}`;
         }
         // ------------------
 
@@ -1552,14 +1563,14 @@ if (needsSave) {
 let displayPerc = "";
         if (currentTotal > 0) {
             // 計算佔比
-            const perc = ((g.sum / currentTotal) * 100).toFixed(2);
+            const perc = privacyMasked()?PRIVATE_MASK:((g.sum/currentTotal)*100).toFixed(2)+'%';
 
         if (name !== '收入' && name !== '支出'){
 
-displayPerc = `<span style="font-size:0.8rem; color:var(--subtext); font-weight:400;">(${perc}%)</span>`; 
+displayPerc = `<span style="font-size:0.8rem; color:var(--subtext); font-weight:400;">(${perc})</span>`; 
             } else {
                 // 正常的資產項，顯示大字百分比，確保這些加總為 100%
-                displayPerc = `${perc}%`;
+                displayPerc = perc;
             }
         }
 
@@ -1576,7 +1587,7 @@ categoryHtml += `
         <div class="category-header" onclick="if(!isSorting) this.parentElement.classList.toggle('open')">
             <div style="display:flex; align-items:baseline; gap:8px;">
                 <!-- 🔴 分類名稱 -->
-                <span style="font-weight:600">${displayName}</span>
+                <span style="font-weight:600">${escapeFundText(privateNumericText(displayName))}</span>
                 <!-- 🔴 百分比：跟在名稱後面，縮小並變灰 -->
                 <span style="font-size:0.75rem; color:var(--subtext); font-weight:400;">${displayPerc}</span>
             </div>
@@ -1588,7 +1599,7 @@ categoryHtml += `
                 ` : `
                     <!-- 🔴 右側金額：保持原本的大字體 -->
                     <span style="font-weight:700; color:${g.sum < 0 ? 'var(--negative)' : 'var(--primary)'}">
-                        ${isHidden ? '****' : '$' + Math.round(g.sum).toLocaleString()}
+                        ${privacyMasked() ? PRIVATE_MASK : '$' + Math.round(g.sum).toLocaleString()}
                     </span>
                 `}
             </div>
@@ -1622,37 +1633,37 @@ const finalDay = item.repayDay || 0;
         <div style="flex: 1;">
 
             <div style="display:flex; align-items:center; gap:8px; margin-bottom: 4px;">
-                <b style="cursor:pointer;" onclick="if(!canEditCloud())return; const n=prompt('修改名稱', '${item.symbol}'); if(n){assets[${item.i}].symbol=n; saveAndRefresh();}">${item.symbol}</b>
+                <b style="cursor:pointer;" onclick="editItemName(${item.i})">${escapeFundText(privateNumericText(item.symbol))}</b>
                 <span style="cursor:pointer; font-size:0.65rem; color:var(--subtext); background:rgba(255,255,255,0.05); border:1px solid #444; padding:2px 6px; border-radius:4px;" 
                       onclick="changeItemCategory(${item.i})">變更分類 ❯</span>
             </div>
 
-            <div class="qty-badge" style="cursor:pointer; margin-bottom: 4px;" onclick="if(!canEditCloud())return; const q=prompt('修改數量/金額', '${item.qty}'); if(q!==null){assets[${itemIdx}].qty=Number(q); saveAndRefresh();}">
+            <div class="qty-badge" style="cursor:pointer; margin-bottom: 4px;" onclick="editItemQuantity(${itemIdx})">
     ${(() => {
         // 優先讀取後端 item.unit，若無則走原本的股/美元/台幣邏輯
         const displayUnit = isFundItem(item) ? '單位' : item.unit ? item.unit : ((item.category.includes('股') || item.category === '定期定額') ? '股' : (item.currency === 'USD' ? '美元' : '台幣'));
-        return `${isFundItem(item) ? Number(item.qty||0).toLocaleString("zh-TW",{maximumFractionDigits:6}) : Math.round(item.qty || 0).toLocaleString()} ${displayUnit} ✎`;
+        return `${privateValue(isFundItem(item)?Number(item.qty||0).toLocaleString("zh-TW",{maximumFractionDigits:6}):Math.round(item.qty||0).toLocaleString())} ${escapeFundText(privateNumericText(displayUnit))} ✎`;
     })()}
 </div>
             
             ${item.type === 'auto' ? `
                 <div style="display: block;">
                     <div class="price-tag ${item.currency === 'USD' ? 'price-tag-usd' : ''}" style="display: inline-block; width: auto;">
-                        ${item.currency === 'USD' ? 'USD' : 'TWD'} ${Number(item.price||0).toFixed(2)} 
-                        ${item.originalSymbol && item.originalSymbol !== item.symbol ? `(${item.originalSymbol})` : ''}
+                        ${item.currency === 'USD' ? 'USD' : 'TWD'} ${privateValue(Number(item.price||0).toFixed(2))} 
+                        ${item.originalSymbol && item.originalSymbol !== item.symbol ? `(${escapeFundText(privateValue(item.originalSymbol))})` : ''}
                     </div>
                 </div>` : ''}
 
                 ${isFundItem(item) ? fundStatusHtml(item,itemIdx) : showRepaid ? `
                 <div style="margin-top:4px;">
                     <span class="price-tag" onclick="editRepayDay(${itemIdx})" style="background:rgba(50,215,75,0.1); color:#81c784; border:none; padding:2px 8px; cursor:pointer;">
-                        ${isIncomeItem ? '✅ 本月已入帳' : '✅ 本月已入帳'} (入帳日: ${finalDay}號) ✎
+                        ${isIncomeItem ? '✅ 本月已入帳' : '✅ 本月已入帳'} (入帳日: ${privateValue(finalDay)}號) ✎
                     </span>
                 </div>
             ` : showPending ? `
                 <div style="margin-top:4px;">
                     <span class="price-tag" onclick="editRepayDay(${itemIdx})" style="background:rgba(255,255,255,0.05); color:#999; border:none; padding:2px 8px; cursor:pointer;">
-                        ${isIncomeItem ? '⏳ 預計入帳' : '⏳ 未到入帳日'} (入帳日: ${finalDay}號) ✎
+                        ${isIncomeItem ? '⏳ 預計入帳' : '⏳ 未到入帳日'} (入帳日: ${privateValue(finalDay)}號) ✎
                     </span>
                 </div>
             ` : ''}
@@ -1663,10 +1674,10 @@ const finalDay = item.repayDay || 0;
             <div style="display: flex; align-items: center; gap: 6px; font-weight:700; font-size: 1.1rem; color:${item.displayVal < 0 ? 'var(--negative)' : 'white'}">
                 
                 <span style="color: var(--subtext); font-size: 0.85rem; font-weight: 400; margin-right: 2px;">
-                    ${(typeof assetOnlyTotal !== 'undefined' && assetOnlyTotal > 0) ? ((Math.abs(item.displayVal) / assetOnlyTotal) * 100).toFixed(2) : 0}%
+                    ${privacyMasked()?PRIVATE_MASK:((assetOnlyTotal>0?((Math.abs(item.displayVal)/assetOnlyTotal)*100).toFixed(2):0)+'%')}
                 </span>
                 <span>
-                    ${isHidden ? '****' : '$' + Math.round(item.displayVal || 0).toLocaleString()}
+                    ${privacyMasked()?PRIVATE_MASK:'$'+Math.round(item.displayVal||0).toLocaleString()}
                 </span>
             </div>
             <span class="remove-link" style="cursor:pointer;" onclick="if(!canEditCloud())return; if(confirm('確定移除？')){assets.splice(${itemIdx},1); saveAndRefresh();}">移除</span>
@@ -1701,7 +1712,7 @@ const finalDay = item.repayDay || 0;
                 // --- 過濾圓餅圖顯示 ---
                 // 只有「非收支」項目會被 push 進 data，確保圓餅圖加總永遠是 100% 資產
                 if (cat !== '收入' && cat !== '支出') {
-                    labels.push(cat); 
+                    labels.push(privateNumericText(cat)); 
                     data.push(val); 
                     bg.push(color);
                 }
@@ -1712,14 +1723,14 @@ const finalDay = item.repayDay || 0;
                     // 不管是資產還是收支，統一除以「純資產總額」
                     // 這樣「收支」就會顯示它相對於你總資產的占比（例如 2%）
                     const p = ((val / assetOnlyTotal) * 100).toFixed(1);
-                    displayPerc = `${p}%`;
+                    displayPerc=privacyMasked()?PRIVATE_MASK:`${p}%`;
                 }
 
                 legendHtml += `
                     <div class="legend-item">
                         <div style="display:flex; align-items:center">
                             <div class="color-dot" style="background:${color}"></div>
-                            ${cat}
+                            ${escapeFundText(privateNumericText(cat))}
                         </div>
                         <div style="${(cat === '收入' || cat === '支出') ? 'color: var(--subtext);' : ''}">
                             ${displayPerc}
@@ -1730,7 +1741,7 @@ const finalDay = item.repayDay || 0;
 
         legend.innerHTML=legendHtml;
         const fallback=document.getElementById('chartFallback');
-        fallback.textContent=!hasLocalAssets&&!cloudReady?'載入中…':(isHidden?'$***,***':'$'+Math.round(currentTotal).toLocaleString());
+        fallback.textContent=!hasLocalAssets&&!cloudReady?'載入中…':(privacyMasked()?PRIVATE_MASK:'$'+Math.round(currentTotal).toLocaleString());
         fallback.style.display=chartLibraryReady&&hasLocalAssets?'none':'flex';
         if(!chartLibraryReady||!hasLocalAssets)return;
         const ctx=document.getElementById('assetChart').getContext('2d');
@@ -1771,8 +1782,8 @@ responsive: true,
         label: function(context) {
             let label = context.label || '';
             let value = context.parsed || 0;
-if (isHidden) {
-                    return ` ${label}: $****`; 
+if(privacyMasked()){
+                    return ` ${privateNumericText(label)}: ${PRIVATE_MASK}`;
                 }
             let percent = ((value / assetOnlyTotal) * 100).toFixed(2);
             return ` ${label}: $${Math.round(value).toLocaleString()} (${percent}%)`;
@@ -1823,6 +1834,22 @@ document.getElementById('interestRate').value = '';
 document.getElementById('totalPeriods').value = '';
 document.getElementById('paidPeriods').value = '';
 
+function editItemName(index){
+    if(!requirePrivacyUnlock()||!canEditCloud())return;
+    const item=assets[index];if(!item)return;
+    const value=prompt('修改名稱',String(item.symbol??''));
+    if(value!==null&&value.trim()){item.symbol=value;saveAndRefresh();}
+}
+function editItemQuantity(index){
+    if(!requirePrivacyUnlock()||!canEditCloud())return;
+    const item=assets[index];if(!item)return;
+    const value=prompt('修改數量/金額',String(item.qty??''));
+    if(value===null||!value.trim())return;
+    const n=Number(value);
+    if(!Number.isFinite(n)){alert('請輸入有效的數值');return;}
+    item.qty=n;
+    saveAndRefresh();
+}
 function changeItemCategory(index) {
     if(!canEditCloud())return;
     // 建立一個分類清單字串供使用者選擇
@@ -1846,7 +1873,7 @@ function changeItemCategory(index) {
     }
 }
 function editRepayDay(i) {
-    if(!canEditCloud())return;
+    if(!requirePrivacyUnlock()||!canEditCloud())return;
     if(isFundItem(assets[i])&&assets[i].fundState?.enabled&&assets[i].fundState.pending){alert("有待入帳基金交易，請先確認該日淨值或停用自動入帳後再調整設定。");return;}
     // 1. 修改處理日期 (例如 22 號)
     const currentDay = assets[i].repayDay || 1;
@@ -1885,7 +1912,10 @@ function showPwdModal() {
 }
 
 function closePwdModal() {
-    document.getElementById('pwdModal').style.display = 'none';
+    document.getElementById('pwdModal').style.display='none';
+    currentInputPwd='';
+    pwdMode='';
+    updateDots();
 }
 
 function pressKey(num) {
@@ -1897,7 +1927,10 @@ function pressKey(num) {
     }
     
     if (currentInputPwd.length === 4) {
+        const submitted=currentInputPwd;
+        const submittedMode=pwdMode;
         setTimeout(() => {
+            if(document.getElementById('pwdModal').style.display!=='flex'||currentInputPwd!==submitted||pwdMode!==submittedMode)return;
             if (pwdMode === "unlockEye") {
                 if (currentInputPwd === SET_PASSWORD) {
                     isVerified = true;
