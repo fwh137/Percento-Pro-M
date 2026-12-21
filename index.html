@@ -288,11 +288,57 @@ input:not([type="checkbox"]), select {
     font-weight: 500;
 }
 
-*/ ===CSS結尾=== /*
+/* 統一非阻擋式載入提示 */
+.pp-loading-card {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 9000;
+    width: 150px;
+    min-height: 142px;
+    max-width: calc(100vw - 32px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 16px 10px;
+    border-radius: 16px;
+    border: 1px solid #303030;
+    background: rgba(28,28,30,.96);
+    box-shadow: 0 5px 24px rgba(0,0,0,.24);
+    color: #f4f4f5;
+    font-size: 13px;
+    text-align: center;
+    line-height: 1.45;
+    pointer-events: none !important;
+    user-select: none;
+}
+.pp-loading-card * { pointer-events: none !important; }
+.pp-loading-card[hidden] { display: none !important; }
+.pp-loading-spinner {
+    width: 28px;
+    height: 28px;
+    border: 2px solid #303234;
+    border-right-color: #32d74b;
+    border-radius: 50%;
+    animation: pp-loading-spin .85s linear infinite;
+}
+@keyframes pp-loading-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .pp-loading-spinner { animation: none; border-top-color: #32d74b; }
+}
+/* ===CSS結尾=== */
 
     </style>
 </head>
 <body>
+
+<div id="ppLoadingCard" class="pp-loading-card" role="status" aria-live="polite" aria-atomic="true" hidden>
+    <span class="pp-loading-spinner" aria-hidden="true"></span>
+    <span id="ppLoadingMessage">正在載入…</span>
+</div>
 
 <div class="container">
 
@@ -364,7 +410,8 @@ input:not([type="checkbox"]), select {
             <div class="range-selector" style="display: flex; gap: 8px; margin-bottom: 15px; flex-wrap: wrap; align-items: center; justify-content: flex-end;">
                 <button class="range-btn" data-range="7" aria-pressed="false" onclick="setHistoryRange(7)">7天</button>
                 <button class="range-btn" data-range="15" aria-pressed="false" onclick="setHistoryRange(15)">15天</button>
-                <button class="range-btn active" data-range="30" aria-pressed="true" onclick="setHistoryRange(30)">30天</button>
+                <button class="range-btn" data-range="30" aria-pressed="false" onclick="setHistoryRange(30)">30天</button>
+                <button class="range-btn active" data-range="90" aria-pressed="true" onclick="setHistoryRange(90)">90天</button>
                 <button class="range-btn" data-range="custom" aria-pressed="false" onclick="setHistoryRange('custom')">自訂</button>
     </div>
                 <!-- 日期欄常駐；直接輸入即可切換自訂區間 -->
@@ -393,8 +440,32 @@ let rawHistoryData = readLocalArray('percento_dark_history'); // 先顯示上次
 let historyFetchPromise=null, historyFetchedAt=0;
 let chartLibraryReady=false;
 let chartLibraryPromise=null;
-const DEFAULT_HISTORY_RANGE=30;
-let currentRange = DEFAULT_HISTORY_RANGE; // 預設最近30天，自訂空白時亦使用此範圍。
+// 並行載入：每個工作獨立登記和結束，任何一項完成都不會提前隱藏其他工作的提示。
+const ppLoadingTasks=new Map();
+let ppLoadingSequence=0;
+function renderLoadingIndicator(){
+    const card=document.getElementById('ppLoadingCard');
+    const message=document.getElementById('ppLoadingMessage');
+    if(!card||!message)return;
+    if(ppLoadingTasks.size===0){card.hidden=true;return;}
+    let active=null;
+    for(const task of ppLoadingTasks.values()){
+        if(!active||task.priority>active.priority||(task.priority===active.priority&&task.id>active.id))active=task;
+    }
+    if(message.textContent!==active.label)message.textContent=active.label;
+    card.hidden=false;
+}
+function beginLoading(label,priority=0){
+    const id=++ppLoadingSequence;
+    ppLoadingTasks.set(id,{id,label,priority});
+    renderLoadingIndicator();
+    return ()=>{
+        if(!ppLoadingTasks.delete(id))return;
+        renderLoadingIndicator();
+    };
+}
+const DEFAULT_HISTORY_RANGE=90;
+let currentRange = DEFAULT_HISTORY_RANGE; // 預設最近90天，自訂空白時亦使用此範圍。
 let selectedHistoryCats = null; // 紀錄歷史頁面當前勾選開啟的分類 (null 代表預設全選)
 
 // 🟢 長按相關變數與前次狀態備份
@@ -456,7 +527,7 @@ function onCategoryLongPress(catName) {
     renderHistoryChart();
 }
 
-// 2. 預設30天；日期欄位一直顯示。顯示切換只在本機處理。
+// 2. 預設90天；日期欄位一直顯示。顯示切換只在本機處理。
 function updateHistoryRangeButtons() {
     document.querySelectorAll('.range-btn').forEach(btn=>{
         const active=btn.dataset.range===String(currentRange);
@@ -464,11 +535,20 @@ function updateHistoryRangeButtons() {
         btn.setAttribute('aria-pressed',String(active));
     });
 }
+// 以台北時區的今日為基準：開始日期＝今日往前推 N 個日曆日，結束日期＝今日。
+function presetHistoryDates(days=DEFAULT_HISTORY_RANGE){
+    const d=taipeiDate();
+    const end=d.year+'-'+d.month+'-'+d.day;
+    const startDate=new Date(end+'T00:00:00Z');
+    startDate.setUTCDate(startDate.getUTCDate()-days);
+    return {start:startDate.toISOString().slice(0,10),end};
+}
 function setHistoryRange(range) {
     currentRange=range;
     if(range!=='custom'){
-        document.getElementById('historyStartDate').value='';
-        document.getElementById('historyEndDate').value='';
+        const dates=presetHistoryDates(range);
+        document.getElementById('historyStartDate').value=dates.start;
+        document.getElementById('historyEndDate').value=dates.end;
     }
     updateHistoryRangeButtons();
     renderHistoryChart();
@@ -476,7 +556,8 @@ function setHistoryRange(range) {
 function onHistoryDatesChanged(){
     const start=document.getElementById('historyStartDate').value;
     const end=document.getElementById('historyEndDate').value;
-    currentRange=start||end?'custom':DEFAULT_HISTORY_RANGE;
+    if(!start&&!end){setHistoryRange(DEFAULT_HISTORY_RANGE);return;}
+    currentRange='custom';
     updateHistoryRangeButtons();
     renderHistoryChart();
 }
@@ -493,19 +574,15 @@ function selectHistoryDateRange(data,range,start='',end=''){
     const sorted=data.map(item=>({...item,date:normalizedHistoryDate(item.date)}))
         .filter(item=>item.date)
         .sort((a,b)=>a.date.localeCompare(b.date));
-    if(range==='custom'&&(start||end)){
-        if(start&&end&&start>end)return {rows:[],notice:'開始日期不可晚於結束日期'};
-        const rows=sorted.filter(item=>(!start||item.date>=start)&&(!end||item.date<=end));
-        return {rows,notice:rows.length?'':'此日期區間沒有歷史紀錄'};
+    // 預設與快捷鍵一律使用台北今日的日期區間；手動輸入則依指定的上下界。
+    if(range!=='custom'||(!start&&!end)){
+        const dates=presetHistoryDates(typeof range==='number'?range:DEFAULT_HISTORY_RANGE);
+        start=dates.start;
+        end=dates.end;
     }
-    if(!sorted.length)return {rows:[],notice:'尚無歷史紀錄'};
-    // 共包含最近 N 個日曆日（含最新有紀錄的那一天），缺日不拿更早資料補足。
-    const days=typeof range==='number'?range:DEFAULT_HISTORY_RANGE;
-    const latest=sorted[sorted.length-1].date;
-    const cutoff=new Date(latest+'T00:00:00Z');
-    cutoff.setUTCDate(cutoff.getUTCDate()-(days-1));
-    const startDate=cutoff.toISOString().slice(0,10);
-    return {rows:sorted.filter(item=>item.date>=startDate&&item.date<=latest),notice:''};
+    if(start&&end&&start>end)return {rows:[],notice:'開始日期不可晚於結束日期'};
+    const rows=sorted.filter(item=>(!start||item.date>=start)&&(!end||item.date<=end));
+    return {rows,notice:rows.length?'':'此日期區間沒有歷史紀錄'};
 }
 
 // 🟢 切換專注模式開關
@@ -610,6 +687,7 @@ function loadAssetHistory(force=false) {
     const note=document.getElementById('historyStatus');
     if(!force && historyFetchedAt && Date.now()-historyFetchedAt<60000) return Promise.resolve();
     note.textContent=rawHistoryData.length?'更新歷史資料中（顯示上次資料）':'載入歷史資料中…';
+    const endLoading=beginLoading('正在載入資產趨勢…',30);
     historyFetchPromise=(async()=>{
         try{
             const data=await fetchJsonWithTimeout(YOUR_SCRIPT_URL+'?action=getHistory&t='+Date.now(),{cache:'no-store',redirect:'follow'},45000);
@@ -625,7 +703,7 @@ function loadAssetHistory(force=false) {
         }catch(err){
             note.textContent=rawHistoryData.length?'歷史同步失敗，顯示上次資料':'歷史資料載入失敗，請重新切換頁面';
             console.error('載入歷史資產圖表失敗:',err);
-        }finally{historyFetchPromise=null;}
+        }finally{historyFetchPromise=null;endLoading();}
     })();
     return historyFetchPromise;
 }
@@ -682,7 +760,12 @@ function renderHistoryChart() {
         btnContainer.innerHTML = focusBtnHtml + catBtnsHtml;
     }
 
-    // --- C. 日期篩選：預設30天，指定日期時按完整歷史資料篩選 ---
+    // --- C. 日期篩選：預設90天，指定日期時按完整歷史資料篩選 ---
+    if(typeof currentRange==='number'){
+        const dates=presetHistoryDates(currentRange);
+        document.getElementById('historyStartDate').value=dates.start;
+        document.getElementById('historyEndDate').value=dates.end;
+    }
     const startVal=document.getElementById('historyStartDate')?.value||'';
     const endVal=document.getElementById('historyEndDate')?.value||'';
     const selected=selectHistoryDateRange(rawHistoryData,currentRange,startVal,endVal);
@@ -829,6 +912,7 @@ let isVerified = false;
     let rateFetchPromise=null;
     function refreshExchangeRate(){
         if(rateFetchPromise)return rateFetchPromise;
+        const endLoading=beginLoading('正在更新匯率…',10);
         rateFetchPromise=(async()=>{
             try{
                 const d=await fetchJsonWithTimeout('https://open.er-api.com/v6/latest/USD',{},8000);
@@ -839,7 +923,7 @@ let isVerified = false;
                 writeLocal('percento_usd_twd',JSON.stringify(rate));
                 if(changed)await refresh(false);
             }catch(e){console.warn('匯率暫時無法更新，保留上次匯率。');}
-            finally{rateFetchPromise=null;}
+            finally{rateFetchPromise=null;endLoading();}
         })();
         return rateFetchPromise;
     }
@@ -866,25 +950,45 @@ const text = isHidden ? '$***,***' : '$' + Math.round(currentTotal).toLocaleStri
     function loadChartLibrary(){
         if(chartLibraryReady)return Promise.resolve(true);
         if(chartLibraryPromise)return chartLibraryPromise;
+        const endLoading=beginLoading('正在載入圖表…',15);
         chartLibraryPromise=new Promise(resolve=>{
             const script=document.createElement('script');
             script.src='https://cdn.jsdelivr.net/npm/chart.js';
             script.async=true;
+            let finished=false;
+            const finish=(ok)=>{
+                if(finished)return;
+                finished=true;
+                clearTimeout(timer);
+                endLoading();
+                if(!ok)chartLibraryPromise=null;
+                resolve(ok);
+            };
+            const timer=setTimeout(()=>{
+                console.warn('圖表套件載入逾時，保留資產清單。');
+                finish(false);
+                script.remove?.();
+            },25000);
             script.onload=()=>{
+                if(finished)return;
                 try{
                     registerCenterTextPlugin();
                     chartLibraryReady=true;
                     refresh(false);
                     if(document.getElementById('page-history').style.display!=='none')renderHistoryChart();
-                    resolve(true);
-                }catch(e){console.error('圖表初始化失敗',e);resolve(false);}
+                    finish(true);
+                }catch(e){
+                    chartLibraryReady=false;
+                    console.error('圖表初始化失敗',e);
+                    finish(false);
+                }
             };
             script.onerror=()=>{
-                chartLibraryPromise=null;
                 console.warn('圖表套件載入失敗，資產清單仍可操作。');
-                resolve(false);
+                finish(false);
             };
-            document.head.appendChild(script);
+            try{document.head.appendChild(script);}
+            catch(e){console.error('無法載入圖表',e);finish(false);}
         });
         return chartLibraryPromise;
     }
@@ -930,6 +1034,7 @@ function canEditCloud(){
 }
 async function syncFundCloud(ratePromise=null) {
     if(cloudBusy||autoProcessing||quoteBusy)return;
+    const endLoading=beginLoading('正在同步雲端資產…',50);
     cloudBusy=true;
     const status=document.getElementById('status');
     status.innerText=hasLocalAssets?'☁️ 顯示上次資料，背景同步中…':'☁️ 首次載入雲端資產與基金淨值…';
@@ -946,7 +1051,7 @@ async function syncFundCloud(ratePromise=null) {
     }catch(e){
         cloudReady=false;
         status.innerText=(hasLocalAssets?'⚠️ 顯示上次資料，同步失敗：':'⚠️ 未取得雲端資料：')+e.message;
-    }finally{cloudBusy=false;}
+    }finally{cloudBusy=false;endLoading();}
     if(success)await refresh(true);
     else await refresh(false);
 }
@@ -1014,54 +1119,46 @@ function fundStatusHtml(item,index) {
     if (/^\d/.test(clean) && !clean.includes(':')) {
         clean = 'TPE:' + clean;
     }
+        const endLoading=beginLoading(isAllianzFund(symbol)?'正在讀取基金淨值…':'正在讀取價格…',40);
         try {
-            const res = await fetch(`${YOUR_SCRIPT_URL}?symbol=${encodeURIComponent(clean)}&t=${Date.now()}`);
-            const data = await res.json();
+            const data=await fetchJsonWithTimeout(`${YOUR_SCRIPT_URL}?symbol=${encodeURIComponent(clean)}&t=${Date.now()}`,{cache:'no-store'},45000);
             return (data.price && data.price !== "#N/A") ? data.price : null;
         } catch (e) { return null; }
+        finally{endLoading();}
     }
 
 // 加入 targetCurrency 參數，接收來自按鈕的 'TWD' 或 'USD'
 async function updatePrices(targetCurrency) {
     if(!canEditCloud())return;
-    // 確保獲取當前點擊的按鈕（這行非常重要，否則會報 btn is not defined）
-    const btn = event.currentTarget;
-    const originalText = btn.innerText;
-    
-    btn.disabled = true; quoteBusy=true;
-    btn.innerText = "⏳ 同步中...";
-
-    try {
-        // 更新匯率並保留可用快取。
+    const btn=event.currentTarget;
+    const originalText=btn.innerText;
+    const market=targetCurrency==='TWD'?'台股':'美股';
+    const endLoading=beginLoading('正在更新'+market+'價格…',60);
+    btn.disabled=true;
+    quoteBusy=true;
+    btn.innerText="⏳ 同步中...";
+    let ok=false;
+    try{
         await refreshExchangeRate();
-    } catch(e) { 
-        console.log("匯率更新失敗"); 
-    }
-
-    // 迴圈更新價格
-    for (let i = 0; i < assets.length; i++) {
-        // 必須同時滿足「自動更新」且「幣別相符」才抓取
-        // 分類如果是「定期定額」，就跳過不自動刷股票公式，防止重複計算入帳
-        if (assets[i].type === 'auto' && assets[i].currency === targetCurrency && !isFundItem(assets[i])) {
-            const queryTarget = assets[i].originalSymbol || assets[i].symbol;
-
-            const latestPrice = await getPrice(queryTarget);
-            if (latestPrice) {
-                assets[i].price = latestPrice;
+        for(let i=0;i<assets.length;i++){
+            if(assets[i].type==='auto'&&assets[i].currency===targetCurrency&&!isFundItem(assets[i])){
+                const queryTarget=assets[i].originalSymbol||assets[i].symbol;
+                const latestPrice=await getPrice(queryTarget);
+                if(latestPrice)assets[i].price=latestPrice;
             }
         }
-    } // <--- 這是 for 迴圈的結束
-
-    // 以下動作在迴圈結束後只會執行一次
-    quoteBusy=false;
-    const ok=await saveAndRefresh();
-    if(ok && targetCurrency === "TWD") await syncFundCloud();
-    btn.disabled = false; 
-    btn.innerText = originalText; // 恢復原本按鈕文字
-    
-    if(ok) alert(`${targetCurrency === 'TWD' ? '台股' : '美股'}數據更新完成！`);
+        quoteBusy=false;
+        ok=await saveAndRefresh();
+        if(ok&&targetCurrency==='TWD')await syncFundCloud();
+    }finally{
+        quoteBusy=false;
+        btn.disabled=false;
+        btn.innerText=originalText;
+        endLoading();
+    }
+    if(ok)alert(market+'數據更新完成！');
 }
-    
+
 
 async function handleNewItem() {
     const code = document.getElementById('code').value.trim();
@@ -1112,8 +1209,9 @@ if (code === "開啟") {
     if (type === "auto") {
         document.getElementById('status').innerText = `🔍 正在同步 ${originalSymbol} 報價...`;
         quoteBusy=true;
-        const fetchedPrice = await getPrice(originalSymbol);
-        quoteBusy=false;
+        let fetchedPrice=null;
+        try{fetchedPrice=await getPrice(originalSymbol);}
+        finally{quoteBusy=false;}
         if (fetchedPrice) { 
             price = fetchedPrice; 
             document.getElementById('status').innerText = `✅ 已成功加入 ${originalSymbol}`;
@@ -1233,14 +1331,13 @@ async function saveAndRefresh() {
         await refresh(false);
         return true;
     }
+    const endLoading=beginLoading('正在備份至雲端…',90);
     cloudBusy=true;
     status.innerText='☁️ 雲端備份中...';
     let success=false;
     try{
-        const res=await fetch(YOUR_SCRIPT_URL,{method:'POST',mode:'cors',headers:{'Content-Type':'text/plain'},
-            body:JSON.stringify({action:'saveAllData',assets:assets,hiddenCats:hiddenCategories,revision:cloudRevision})});
-        if(!res.ok)throw new Error('HTTP '+res.status);
-        const data=await res.json();
+        const data=await fetchJsonWithTimeout(YOUR_SCRIPT_URL,{method:'POST',mode:'cors',headers:{'Content-Type':'text/plain'},
+            body:JSON.stringify({action:'saveAllData',assets:assets,hiddenCats:hiddenCategories,revision:cloudRevision})},60000);
         if(!data.ok){
             if(data.conflict&&Array.isArray(data.assets)&&data.revision){
                 acceptCloud({...data,ok:true});
@@ -1253,7 +1350,7 @@ async function saveAndRefresh() {
         try{assets=JSON.parse(localStorage.getItem('percento_dark_data')||'[]');}catch(_){}
         status.innerText='⚠️ 儲存結果未確認，請重新同步：'+e.message;
         alert('無法確認雲端儲存結果，請先同步，不要重複手動扣款。');
-    }finally{cloudBusy=false;}
+    }finally{cloudBusy=false;endLoading();}
     await refresh(success);
     return success;
 }
@@ -1341,6 +1438,7 @@ const currentYearMonth = currentTaipeiMonth();
 
 if (runAuto && cloudReady && !cloudBusy && !autoProcessing) {
     autoProcessing=true;
+    const endLoading=beginLoading('正在處理自動入帳…',70);
     try {
 for (let idx = 0; idx < assets.length; idx++) {
     const item = assets[idx];
@@ -1436,7 +1534,7 @@ if (needsSave) {
     await saveAndRefresh();
     return;
 }
-    } finally { autoProcessing=false; }
+    } finally { autoProcessing=false; endLoading(); }
 }
 
     // 第四步：依照分類進行渲染
@@ -1708,6 +1806,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(Array.isArray(localSelectedCats)) selectedHistoryCats=localSelectedCats;
     const previousCats=readLocal('percento_previous_cats');
     if(Array.isArray(previousCats))previousHistoryCats=previousCats;
+    setHistoryRange(DEFAULT_HISTORY_RANGE);
     refresh(false);
     const ratePromise=refreshExchangeRate();
     syncFundCloud(ratePromise);
