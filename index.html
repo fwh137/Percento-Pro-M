@@ -410,8 +410,7 @@ input:not([type="checkbox"]), select {
             <div class="range-selector" style="display: flex; gap: 8px; margin-bottom: 15px; flex-wrap: wrap; align-items: center; justify-content: flex-end;">
                 <button class="range-btn" data-range="7" aria-pressed="false" onclick="setHistoryRange(7)">7天</button>
                 <button class="range-btn" data-range="15" aria-pressed="false" onclick="setHistoryRange(15)">15天</button>
-                <button class="range-btn" data-range="30" aria-pressed="false" onclick="setHistoryRange(30)">30天</button>
-                <button class="range-btn active" data-range="90" aria-pressed="true" onclick="setHistoryRange(90)">90天</button>
+                <button class="range-btn active" data-range="30" aria-pressed="true" onclick="setHistoryRange(30)">30天</button>
                 <button class="range-btn" data-range="custom" aria-pressed="false" onclick="setHistoryRange('custom')">自訂</button>
     </div>
                 <!-- 日期欄常駐；直接輸入即可切換自訂區間 -->
@@ -464,8 +463,9 @@ function beginLoading(label,priority=0){
         renderLoadingIndicator();
     };
 }
-const DEFAULT_HISTORY_RANGE=90;
-let currentRange = DEFAULT_HISTORY_RANGE; // 預設最近90天，自訂空白時亦使用此範圍。
+const DEFAULT_HISTORY_RANGE=30;
+const CUSTOM_HISTORY_RANGE=90;
+let currentRange = DEFAULT_HISTORY_RANGE; // 初始30天；按自訂才重新設定台北今日至前90天。
 let selectedHistoryCats = null; // 紀錄歷史頁面當前勾選開啟的分類 (null 代表預設全選)
 
 // 🟢 長按相關變數與前次狀態備份
@@ -527,7 +527,7 @@ function onCategoryLongPress(catName) {
     renderHistoryChart();
 }
 
-// 2. 預設90天；日期欄位一直顯示。顯示切換只在本機處理。
+// 2. 初始30天，點擊自訂時固定先填90天區間；手動輸入保持指定日期。
 function updateHistoryRangeButtons() {
     document.querySelectorAll('.range-btn').forEach(btn=>{
         const active=btn.dataset.range===String(currentRange);
@@ -545,18 +545,17 @@ function presetHistoryDates(days=DEFAULT_HISTORY_RANGE){
 }
 function setHistoryRange(range) {
     currentRange=range;
-    if(range!=='custom'){
-        const dates=presetHistoryDates(range);
-        document.getElementById('historyStartDate').value=dates.start;
-        document.getElementById('historyEndDate').value=dates.end;
-    }
+    // 點擊任何預設按鈕均重新填寫日期。「自訂」每次都重新設定90天，不沿用前次範圍。
+    const dates=presetHistoryDates(range==='custom'?CUSTOM_HISTORY_RANGE:range);
+    document.getElementById('historyStartDate').value=dates.start;
+    document.getElementById('historyEndDate').value=dates.end;
     updateHistoryRangeButtons();
     renderHistoryChart();
 }
 function onHistoryDatesChanged(){
     const start=document.getElementById('historyStartDate').value;
     const end=document.getElementById('historyEndDate').value;
-    if(!start&&!end){setHistoryRange(DEFAULT_HISTORY_RANGE);return;}
+    if(!start&&!end){setHistoryRange('custom');return;}
     currentRange='custom';
     updateHistoryRangeButtons();
     renderHistoryChart();
@@ -576,7 +575,7 @@ function selectHistoryDateRange(data,range,start='',end=''){
         .sort((a,b)=>a.date.localeCompare(b.date));
     // 預設與快捷鍵一律使用台北今日的日期區間；手動輸入則依指定的上下界。
     if(range!=='custom'||(!start&&!end)){
-        const dates=presetHistoryDates(typeof range==='number'?range:DEFAULT_HISTORY_RANGE);
+        const dates=presetHistoryDates(typeof range==='number'?range:CUSTOM_HISTORY_RANGE);
         start=dates.start;
         end=dates.end;
     }
@@ -760,7 +759,7 @@ function renderHistoryChart() {
         btnContainer.innerHTML = focusBtnHtml + catBtnsHtml;
     }
 
-    // --- C. 日期篩選：預設90天，指定日期時按完整歷史資料篩選 ---
+    // --- C. 日期篩選：初始30天，自訂按鈕重設90天，手動指定日期時依完整歷史篩選 ---
     if(typeof currentRange==='number'){
         const dates=presetHistoryDates(currentRange);
         document.getElementById('historyStartDate').value=dates.start;
